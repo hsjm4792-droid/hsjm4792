@@ -1,0 +1,936 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Plus,
+  Minus,
+  X,
+  Divide,
+  Grid3X3,
+  CheckCircle2,
+  XCircle,
+  Eye,
+  RefreshCcw,
+  Lightbulb,
+  Info,
+  Star,
+  Sparkles,
+  ArrowRight,
+  ArrowLeft,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  ArrowDownLeft,
+  ArrowUpLeft,
+  ArrowDownRight
+} from 'lucide-react';
+
+export default function App() {
+  // --- Audio Context for SFX ---
+  const playSound = useCallback((type) => {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'correct') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.5);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(110, ctx.currentTime);
+      osc.frequency.linearRampToValueAtTime(55, ctx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
+    }
+  }, []);
+
+  // --- State ---
+  const [mode, setMode] = useState('grid100'); // grid100, addition, subtraction, multiplication, division
+  const [gridSubMode, setGridSubMode] = useState('fill'); // fill, pattern
+  const [grid, setGrid] = useState({});
+  const [isShuffled, setIsShuffled] = useState(false);
+  const [rowHeaders, setRowHeaders] = useState([]);
+  const [colHeaders, setColHeaders] = useState([]);
+  const [poolCards, setPoolCards] = useState([]);
+  const [editingCell, setEditingCell] = useState(null);
+  const [inputValue, setInputValue] = useState('');
+  const [showGuides, setShowGuides] = useState(true);
+  const [mouseHoverCell, setMouseHoverCell] = useState(null);
+  const [showAllAnswers, setShowAllAnswers] = useState(false);
+  const [activeColumn, setActiveColumn] = useState(null);
+  
+  const [ruleInput, setRuleInput] = useState('');
+  const [isRuleCorrect, setIsRuleCorrect] = useState(null);
+  const [divisorInputs, setDivisorInputs] = useState([]);
+
+  // --- 100 Grid Specific State ---
+  const [hiddenNumbers, setHiddenNumbers] = useState([]);
+  const [currentPattern, setCurrentPattern] = useState(null);
+
+  // --- Helpers ---
+  const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+
+  const getDivisionNumerators = () => {
+    const tableResults = new Set();
+    for (let i = 1; i <= 9; i++) {
+      for (let j = 1; j <= 9; j++) {
+        tableResults.add(i * j);
+      }
+    }
+    return shuffle(Array.from(tableResults)).slice(0, 10).sort((a, b) => a - b);
+  };
+
+  const getActualDivisors = (num) => {
+    const divisors = [];
+    for (let i = 1; i <= 9; i++) {
+        if (num % i === 0 && (num / i) <= 9) divisors.push(i);
+    }
+    return divisors;
+  };
+
+  // --- Logic ---
+  const initHeaders = () => {
+    if (mode === 'subtraction') {
+      const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      const cols = Array.from({ length: 19 }, (_, i) => i + 1); // 1부터 19까지
+      setRowHeaders(isShuffled ? shuffle(rows) : rows);
+      setColHeaders(isShuffled ? shuffle(cols) : cols);
+    } else if (mode === 'division') {
+      const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      const cols = getDivisionNumerators();
+      setRowHeaders(rows);
+      setColHeaders(cols);
+    } else if (mode === 'grid100') {
+      setRowHeaders(Array.from({length: 10}, (_, i) => i));
+      setColHeaders(Array.from({length: 10}, (_, i) => i + 1));
+      const hidden = [];
+      while(hidden.length < 20) {
+        const r = Math.floor(Math.random() * 100) + 1;
+        if(!hidden.includes(r)) hidden.push(r);
+      }
+      setHiddenNumbers(hidden);
+      generateRandomPattern();
+    } else {
+      const base = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      setRowHeaders(isShuffled ? shuffle(base) : base);
+      setColHeaders(isShuffled ? shuffle(base) : base);
+    }
+  };
+
+  const generateRandomPattern = () => {
+    const isRiddle = Math.random() < 0.4; // 40% 확률로 수수께끼 문제 출제
+    
+    if (isRiddle) {
+        const target = Math.floor(Math.random() * 70) + 15; // 15 to 84 (화면 초과 방지)
+        const offset1 = Math.floor(Math.random() * 9) + 1; // 1 to 9
+        const offset2 = Math.floor(Math.random() * 10) + 5; // 5 to 14
+        setCurrentPattern({
+            type: 'riddle',
+            target: target,
+            hint1: { base: target - offset1, diff: offset1, dir: '크고' },
+            hint2: { base: target + offset2, diff: offset2, dir: '작은' },
+            icon: <Lightbulb />,
+            color: 'text-purple-600',
+            name: '수수께끼',
+            desc: '조건에 맞는 수를 찾아보세요!'
+        });
+    } else {
+        const patterns = [
+          { type: 'pattern', id: 1, name: '가로 우측', start: 31, end: 40, step: 1, color: 'text-emerald-500', icon: <ArrowRight/>, desc: '오른쪽으로 갈수록' },
+          { type: 'pattern', id: 2, name: '가로 좌측', start: 40, end: 31, step: -1, color: 'text-emerald-500', icon: <ArrowLeft/>, desc: '왼쪽으로 갈수록' },
+          { type: 'pattern', id: 3, name: '세로 아래', start: 5, end: 95, step: 10, color: 'text-rose-500', icon: <ArrowDown/>, desc: '아래로 갈수록' },
+          { type: 'pattern', id: 4, name: '세로 위', start: 95, end: 5, step: -10, color: 'text-rose-500', icon: <ArrowUp/>, desc: '위로 갈수록' },
+          { type: 'pattern', id: 5, name: '대각선 우하', start: 1, end: 100, step: 11, color: 'text-sky-500', icon: <ArrowDownRight/>, desc: '오른쪽 아래 대각선으로 갈수록' },
+          { type: 'pattern', id: 6, name: '대각선 좌하', start: 10, end: 91, step: 9, color: 'text-amber-500', icon: <ArrowDownLeft/>, desc: '왼쪽 아래 대각선으로 갈수록' },
+          { type: 'pattern', id: 7, name: '대각선 우상', start: 91, end: 10, step: -9, color: 'text-orange-500', icon: <ArrowUpRight/>, desc: '오른쪽 위 대각선으로 갈수록' },
+          { type: 'pattern', id: 8, name: '대각선 좌상', start: 100, end: 1, step: -11, color: 'text-purple-500', icon: <ArrowUpLeft/>, desc: '왼쪽 위 대각선으로 갈수록' },
+        ];
+        setCurrentPattern(patterns[Math.floor(Math.random() * patterns.length)]);
+    }
+  };
+
+  const initPool = () => {
+    const cards = [];
+    if (mode === 'addition') {
+      for (let i = 1; i <= 18; i++) cards.push(i);
+    } else if (mode === 'subtraction') {
+      for (let i = 0; i <= 9; i++) cards.push(i); // 최대 차이 9까지만 생성
+    } else if (mode === 'division') {
+      for (let i = 1; i <= 9; i++) cards.push(i);
+    }
+    setPoolCards(cards);
+  };
+
+  useEffect(() => {
+    initHeaders();
+    initPool();
+    resetGrid();
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode === 'division' && activeColumn !== null) {
+      const count = getActualDivisors(activeColumn).length;
+      setDivisorInputs(Array(count).fill(''));
+    }
+  }, [activeColumn, mode]);
+
+  const handleModeChange = (newMode) => {
+    setMode(newMode);
+    setIsShuffled(false);
+    setRuleInput('');
+    setIsRuleCorrect(null);
+    setActiveColumn(null);
+  };
+
+  const resetGrid = () => {
+    setGrid({});
+    setShowAllAnswers(false);
+    setEditingCell(null);
+    setInputValue('');
+    setRuleInput('');
+    setIsRuleCorrect(null);
+    setActiveColumn(null);
+    setDivisorInputs([]);
+    if (mode === 'grid100') {
+        const hidden = [];
+        while(hidden.length < 20) {
+            const r = Math.floor(Math.random() * 100) + 1;
+            if(!hidden.includes(r)) hidden.push(r);
+        }
+        setHiddenNumbers(hidden);
+        generateRandomPattern();
+    }
+  };
+
+  const toggleShuffle = () => {
+    if (mode === 'division' || mode === 'grid100') {
+      initHeaders();
+      resetGrid();
+      return;
+    }
+    const newState = !isShuffled;
+    setIsShuffled(newState);
+   
+    if (mode === 'subtraction') {
+      const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      const cols = Array.from({ length: 19 }, (_, i) => i + 1);
+      setRowHeaders(newState ? shuffle(rows) : rows);
+      setColHeaders(newState ? shuffle(cols) : cols);
+    } else {
+      const base = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      setRowHeaders(newState ? shuffle(base) : base);
+      setColHeaders(newState ? shuffle(base) : base);
+    }
+    resetGrid();
+  };
+
+  const { correctCount, incorrectCount } = useMemo(() => {
+    let c = 0, i = 0;
+    Object.values(grid).forEach(cell => {
+      if (cell.isCorrect === true) c++;
+      else if (cell.isCorrect === false) i++;
+    });
+    return { correctCount: c, incorrectCount: i };
+  }, [grid]);
+
+  const checkIsAvailable = (r, c) => {
+    if (mode === 'subtraction') {
+      const result = c - r;
+      return result >= 0 && result <= 9; // 음수이거나 차이가 10 이상인 경우 제외 (회색 처리)
+    }
+    if (mode === 'division') {
+      const quotient = c / r;
+      return c % r === 0 && quotient <= 9;
+    }
+    if (mode === 'grid100') {
+      const num = r * 10 + c;
+      return hiddenNumbers.includes(num);
+    }
+    return true;
+  };
+
+  const checkValue = (r, c, val) => {
+    if (isNaN(val)) return;
+    let expected = 0;
+    if (mode === 'addition') expected = r + c;
+    else if (mode === 'subtraction') expected = c - r;
+    else if (mode === 'multiplication') expected = r * c;
+    else if (mode === 'division') expected = c / r;
+    else if (mode === 'grid100') expected = r * 10 + c;
+
+    const isCorrect = val === expected;
+    playSound(isCorrect ? 'correct' : 'incorrect');
+
+    setGrid(prev => ({
+      ...prev,
+      [`${r}-${c}`]: { value: val.toString(), isCorrect, tens: 0, units: 0 }
+    }));
+  };
+
+  const handleDragEnd = (event, info, dragData) => {
+    if (showAllAnswers) return;
+    const x = event.clientX || (event.changedTouches?.[0]?.clientX) || info.point.x;
+    const y = event.clientY || (event.changedTouches?.[0]?.clientY) || info.point.y;
+    const element = document.elementFromPoint(x, y);
+    
+    // Check if dragging onto Rule Inputs
+    const ruleInputElem = element?.closest('[data-rule-input]');
+    if (ruleInputElem) {
+        const targetAttr = ruleInputElem.getAttribute('data-rule-input');
+        if (targetAttr === 'main') {
+            const usesTensUnits = mode === 'multiplication' || mode === 'grid100';
+            if (usesTensUnits) {
+                let currentVal = parseInt(ruleInput) || 0;
+                let tens = Math.floor(currentVal / 10) * 10;
+                let units = currentVal % 10;
+                
+                if (dragData.type === 'tens') tens = dragData.val;
+                else if (dragData.type === 'units') units = dragData.val;
+                
+                checkRuleInput((tens + units).toString());
+            } else {
+                checkRuleInput(dragData.val.toString());
+            }
+        }
+        return;
+    }
+
+    // Check if dragging onto Divisor Inputs
+    const divInputElem = element?.closest('[data-divisor-index]');
+    if (divInputElem) {
+        const idx = parseInt(divInputElem.getAttribute('data-divisor-index'));
+        handleDivisorChange(idx, dragData.val.toString());
+        return;
+    }
+
+    // Checking Grid Drop
+    const cellPos = element?.closest('[data-cell-pos]')?.getAttribute('data-cell-pos');
+    if (cellPos) {
+      const [r, c] = cellPos.split('-').map(Number);
+      if (!checkIsAvailable(r, c)) return;
+
+      if (mode === 'multiplication' || mode === 'grid100') {
+        setGrid(prev => {
+          const current = prev[cellPos] || { value: '', isCorrect: null, tens: 0, units: 0 };
+          
+          const finalTens = dragData.type === 'tens' ? dragData.val : current.tens;
+          const finalUnits = dragData.type === 'units' ? dragData.val : current.units;
+          const sum = finalTens + finalUnits;
+         
+          let expected = 0;
+          if (mode === 'multiplication') expected = r * c;
+          if (mode === 'grid100') expected = r * 10 + c;
+
+          const isCorrect = sum === expected;
+         
+          if (isCorrect) playSound('correct');
+          else if (sum > 0) playSound('incorrect');
+
+          return {
+            ...prev,
+            [cellPos]: {
+                value: sum.toString(),
+                isCorrect,
+                tens: finalTens,
+                units: finalUnits
+            }
+          };
+        });
+      } else {
+        checkValue(r, c, dragData.val);
+      }
+    }
+    setMouseHoverCell(null);
+  };
+
+  const handleShowAnswers = () => {
+    if (showAllAnswers) { resetGrid(); return; }
+    const newGrid = {};
+    if (mode === 'grid100') {
+        for(let r=0; r<10; r++) {
+            for(let c=1; c<=10; c++) {
+                const num = r * 10 + c;
+                newGrid[`${r}-${c}`] = { value: num.toString(), isCorrect: true };
+            }
+        }
+    } else {
+        rowHeaders.forEach(r => {
+            colHeaders.forEach(c => {
+              if (!checkIsAvailable(r, c)) return;
+              let val = 0;
+              if (mode === 'addition') val = r + c;
+              else if (mode === 'subtraction') val = c - r;
+              else if (mode === 'multiplication') val = r * c;
+              else if (mode === 'division') val = c / r;
+              newGrid[`${r}-${c}`] = { value: val.toString(), isCorrect: true, tens: 0, units: 0 };
+            });
+        });
+    }
+    setGrid(newGrid);
+    setShowAllAnswers(true);
+  };
+
+  const checkRuleInput = (val) => {
+    setRuleInput(val);
+    const numVal = Math.abs(parseInt(val));
+    let correct = false;
+   
+    if (mode === 'grid100' && currentPattern) {
+        if (currentPattern.type === 'riddle') {
+            if (numVal === currentPattern.target) correct = true;
+        } else {
+            if (numVal === Math.abs(currentPattern.step)) correct = true;
+        }
+    } else if (numVal === 1) {
+        correct = true;
+    }
+   
+    setIsRuleCorrect(correct);
+    if (correct) playSound('correct');
+  };
+
+  const handleDivisorChange = (idx, val) => {
+    const nextInputs = [...divisorInputs];
+    nextInputs[idx] = val;
+    setDivisorInputs(nextInputs);
+
+    if (val !== '') {
+        const numVal = parseInt(val);
+        const actualDivisors = getActualDivisors(activeColumn);
+        const isCorrect = actualDivisors.includes(numVal);
+        playSound(isCorrect ? 'correct' : 'incorrect');
+    }
+  };
+
+  const getThemeColor = () => {
+    switch (mode) {
+      case 'addition': return 'bg-amber-400';
+      case 'subtraction': return 'bg-rose-400';
+      case 'multiplication': return 'bg-sky-400';
+      case 'division': return 'bg-emerald-400';
+      case 'grid100': return 'bg-indigo-400';
+      default: return 'bg-orange-400';
+    }
+  };
+
+  const activeCell = mouseHoverCell;
+  const [activeR, activeC] = activeCell ? activeCell.split('-').map(Number) : [null, null];
+  const rIdx = rowHeaders.indexOf(activeR);
+  const cIdx = colHeaders.indexOf(activeC);
+
+  // --- Grid 100 Pattern Line Logic ---
+  const isInPattern = (r, c) => {
+    if (mode !== 'grid100' || gridSubMode !== 'pattern' || !currentPattern) return false;
+    const num = r * 10 + c;
+
+    if (currentPattern.type === 'riddle') {
+        // 수수께끼 모드일 때 힌트가 되는 숫자칸 하이라이트
+        return num === currentPattern.hint1.base || num === currentPattern.hint2.base;
+    }
+
+    const start = Math.min(currentPattern.start, currentPattern.end);
+    const end = Math.max(currentPattern.start, currentPattern.end);
+    const step = Math.abs(currentPattern.step);
+   
+    if (num < start || num > end) return false;
+    return (num - start) % step === 0;
+  };
+
+  // 표 안의 텍스트 사이즈를 가로 칸 수에 맞춰 유동적으로 조절합니다.
+  const cellTextSize = mode === 'subtraction' 
+    ? 'text-xs sm:text-sm md:text-base lg:text-lg' 
+    : 'text-base sm:text-lg md:text-xl lg:text-2xl';
+
+  return (
+    <div className={`min-h-screen p-4 md:p-8 select-none flex flex-col items-center transition-colors duration-500 ${mode === 'addition' ? 'bg-amber-100' : mode === 'subtraction' ? 'bg-rose-100' : mode === 'multiplication' ? 'bg-sky-100' : mode === 'division' ? 'bg-emerald-100' : 'bg-indigo-100'}`}>
+     
+      <header className="w-full max-w-6xl text-center mb-6 md:mb-8">
+        <motion.div initial={{ y: -20, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
+            <h1 className="text-3xl md:text-5xl font-black mb-6 tracking-tight drop-shadow-sm text-[#5D4037]">
+              {mode === 'grid100' && '🔢 수백판 탐험 (1~100)'}
+              {mode === 'addition' && '➕ 한 자릿수의 덧셈 (합 18 이하)'}
+              {mode === 'subtraction' && '➖ 뺄셈표 (차 9 이하)'}
+              {mode === 'multiplication' && '✖️ 구구단 (9단까지)'}
+              {mode === 'division' && '➗ 나눗셈 (몫이 9 이하)'}
+            </h1>
+        </motion.div>
+       
+        <div className="flex flex-wrap justify-center gap-3">
+          {[
+            { id: 'grid100', label: '수백판', color: 'bg-indigo-400', icon: <Grid3X3 size={20}/> },
+            { id: 'addition', label: '덧셈', color: 'bg-amber-400', icon: <Plus size={20}/> },
+            { id: 'subtraction', label: '뺄셈', color: 'bg-rose-400', icon: <Minus size={20}/> },
+            { id: 'multiplication', label: '곱셈', color: 'bg-sky-400', icon: <X size={20}/> },
+            { id: 'division', label: '나눗셈', color: 'bg-emerald-400', icon: <Divide size={20}/> },
+          ].map(m => (
+            <button
+              key={m.id}
+              onClick={() => handleModeChange(m.id)}
+              className={`flex items-center gap-2 px-6 py-3 rounded-full font-black transition-all shadow-sm transform hover:translate-y-[-2px] active:translate-y-0 ${
+                mode === m.id ? `${m.color} text-white scale-105 ring-4 ring-white shadow-xl` : 'bg-white text-gray-500 border-2 border-transparent hover:bg-gray-50'
+              }`}
+            >
+              {m.icon} {m.label}
+            </button>
+          ))}
+        </div>
+
+        {mode === 'grid100' && (
+            <div className="flex justify-center gap-4 mt-6">
+                <button
+                    onClick={() => setGridSubMode('fill')}
+                    className={`px-4 py-2 rounded-xl font-bold transition-all ${gridSubMode === 'fill' ? 'bg-indigo-600 text-white shadow-md' : 'bg-white/80 text-indigo-500 backdrop-blur-md'}`}
+                >빈칸 채우기</button>
+                <button
+                    onClick={() => setGridSubMode('pattern')}
+                    className={`px-4 py-2 rounded-xl font-bold transition-all ${gridSubMode === 'pattern' ? 'bg-indigo-600 text-white shadow-md' : 'bg-white/80 text-indigo-500 backdrop-blur-md'}`}
+                >규칙 및 수수께끼</button>
+            </div>
+        )}
+      </header>
+
+      <main className="w-full max-w-[1500px] grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] gap-6 md:gap-8 items-start">
+       
+        <div className="flex flex-col gap-6 min-w-0 w-full">
+          <AnimatePresence>
+            {(showAllAnswers || mode === 'grid100') && (activeColumn !== null || gridSubMode === 'pattern') && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-white/80 backdrop-blur-md p-6 rounded-[32px] shadow-2xl border-4 border-yellow-300 relative overflow-hidden"
+              >
+                <div className="absolute top-0 right-0 p-4 opacity-10 pointer-events-none">
+                    <Lightbulb size={120} className="text-yellow-500" />
+                </div>
+               
+                <div className="flex items-center gap-3 text-xl font-black text-yellow-600 mb-2 relative z-10">
+                    <div className="bg-yellow-400 p-2 rounded-full text-white animate-pulse">
+                        <Lightbulb size={24} fill="currentColor" />
+                    </div>
+                    <span>어떤 규칙이 보이나요?</span>
+                </div>
+
+                <div className="text-2xl font-black text-[#5D4037] leading-relaxed relative z-10">
+                  {mode === 'addition' && activeColumn && (
+                    <>더하는 수가 1씩 커질수록 합은 <input type="number" data-rule-input="main" value={ruleInput} onChange={(e) => checkRuleInput(e.target.value)} className={`w-16 h-12 text-center rounded-2xl border-4 mx-2 outline-none transition-all cursor-pointer ${isRuleCorrect ? 'border-green-400 bg-green-50' : 'border-yellow-300 focus:border-yellow-500 bg-white'}`} /> 씩 커집니다!</>
+                  )}
+                  {mode === 'subtraction' && activeColumn && (
+                    <>빼는 수가 1씩 커질수록 차는 <input type="number" data-rule-input="main" value={ruleInput} onChange={(e) => checkRuleInput(e.target.value)} className={`w-16 h-12 text-center rounded-2xl border-4 mx-2 outline-none transition-all cursor-pointer ${isRuleCorrect ? 'border-green-400 bg-green-50' : 'border-yellow-300 focus:border-yellow-500 bg-white'}`} /> 씩 작아집니다!</>
+                  )}
+                  {mode === 'multiplication' && activeColumn && (
+                    <>곱하는 수가 1씩 커질수록 곱은 <input type="number" data-rule-input="main" value={ruleInput} onChange={(e) => checkRuleInput(e.target.value)} className={`w-16 h-12 text-center rounded-2xl border-4 mx-2 outline-none transition-all cursor-pointer ${isRuleCorrect ? 'border-green-400 bg-green-50' : 'border-yellow-300 focus:border-yellow-500 bg-white'}`} /> 씩 늘어납니다!</>
+                  )}
+                  {mode === 'division' && activeColumn && (
+                    <div className="flex flex-col gap-3">
+                        <div>나누어지는 수 <span className="text-emerald-600 bg-emerald-50 px-4 py-1 rounded-xl shadow-sm border-2 border-emerald-200">{activeColumn}</span> 를</div>
+                        <div className="text-xl flex flex-wrap items-center gap-3">
+                          나눌 수 있는 수(<span className="font-bold underline text-emerald-700">약수</span>)는:
+                          <div className="flex gap-2">
+                            {divisorInputs.map((val, idx) => {
+                                const numVal = parseInt(val);
+                                const isCorrect = !isNaN(numVal) && getActualDivisors(activeColumn).includes(numVal);
+                                return (
+                                    <input
+                                        key={`div-input-${idx}`}
+                                        type="number"
+                                        data-divisor-index={idx}
+                                        value={val}
+                                        onChange={(e) => handleDivisorChange(idx, e.target.value)}
+                                        className={`w-14 h-14 text-center text-xl font-black rounded-xl border-4 outline-none transition-all shadow-sm cursor-pointer
+                                            ${val === '' ? 'border-emerald-200 focus:border-emerald-400 bg-white' : isCorrect ? 'border-green-400 bg-green-50 text-green-600' : 'border-red-300 bg-red-50 text-red-500'}
+                                        `}
+                                    />
+                                );
+                            })}
+                          </div>
+                          입니다.
+                        </div>
+                    </div>
+                  )}
+                  {mode === 'grid100' && gridSubMode === 'pattern' && currentPattern && (
+                    <div className="flex flex-col gap-3">
+                        <div className={`flex items-center gap-2 ${currentPattern.color}`}>
+                            {currentPattern.icon} {currentPattern.desc}
+                        </div>
+                        {currentPattern.type === 'riddle' ? (
+                            <div className="bg-white/80 p-5 rounded-3xl border-4 border-purple-200 text-purple-800 shadow-sm mt-2">
+                                <span className="font-bold text-3xl">{currentPattern.hint1.base}</span> 보다 <span className="font-bold text-2xl">{currentPattern.hint1.diff}</span> {currentPattern.hint1.dir},<br/>
+                                <span className="font-bold text-3xl">{currentPattern.hint2.base}</span> 보다 <span className="font-bold text-2xl">{currentPattern.hint2.diff}</span> {currentPattern.hint2.dir} 수는?
+                                <input
+                                    type="number"
+                                    data-rule-input="main"
+                                    value={ruleInput}
+                                    onChange={(e) => checkRuleInput(e.target.value)}
+                                    className={`w-20 h-14 text-center rounded-2xl border-4 mx-3 outline-none transition-all shadow-sm text-3xl cursor-pointer ${isRuleCorrect ? 'border-green-400 bg-green-50 text-green-600' : 'border-purple-300 focus:border-purple-500 bg-white'}`}
+                                />
+                            </div>
+                        ) : (
+                            <div>
+                                수는 <input type="number" data-rule-input="main" value={ruleInput} onChange={(e) => checkRuleInput(e.target.value)} className={`w-16 h-12 text-center rounded-2xl border-4 mx-2 outline-none transition-all cursor-pointer ${isRuleCorrect ? 'border-green-400 bg-green-50' : 'border-yellow-300 focus:border-yellow-500 bg-white'}`} /> 씩
+                                <span className="ml-2 underline">{currentPattern.step > 0 ? '커지는' : '작아지는'}</span> 규칙이 있습니다.
+                            </div>
+                        )}
+                    </div>
+                  )}
+                  {mode === 'grid100' && gridSubMode === 'fill' && !showAllAnswers && (
+                      <div className="text-xl flex items-center gap-2">
+                        <Info size={20} className="text-indigo-500"/>
+                        빈칸을 채우며 수의 위치를 찾아보세요! (10씩 뛰어세기 등)
+                      </div>
+                  )}
+                </div>
+
+                {isRuleCorrect && (
+                    <motion.div initial={{y:20, opacity:0}} animate={{y:0, opacity:1}} className="mt-4 flex items-center gap-2 text-green-600 font-black text-xl">
+                        <Sparkles className="text-yellow-500" /> 참 잘했어요! 정답입니다!
+                    </motion.div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="bg-white/70 backdrop-blur-md p-3 md:p-6 rounded-[30px] md:rounded-[50px] shadow-2xl border-[6px] md:border-[12px] border-white/60 relative w-full overflow-hidden">
+            {/* 뺄셈 모드일 때만 가로 최소 길이를 지정하여 표가 가로로 스크롤 되도록 유도합니다. 나머지 모드는 w-full로 꽉 차게 들어옵니다. */}
+            <div className="overflow-x-auto custom-scrollbar rounded-3xl w-full pb-2">
+              <div
+                className={`grid gap-1 md:gap-2 p-1 md:p-2 relative ${mode === 'subtraction' ? 'min-w-[700px] md:min-w-[900px]' : 'w-full'}`}
+                style={{
+                  gridTemplateColumns: mode === 'grid100' ? `repeat(10, minmax(0, 1fr))` : `repeat(${colHeaders.length + 1}, minmax(0, 1fr))`,
+                  gridTemplateRows: mode === 'grid100' ? `repeat(10, minmax(0, 1fr))` : `repeat(${rowHeaders.length + 1}, minmax(0, 1fr))`
+                }}
+              >
+                {mode !== 'grid100' && (
+                    <>
+                        <div className={`${getThemeColor()} flex items-center justify-center text-white font-black ${cellTextSize} rounded-[10px] sm:rounded-2xl md:rounded-3xl shadow-lg aspect-square sticky left-0 z-40`}>
+                            {mode === 'addition' ? '+' : mode === 'subtraction' ? '-' : mode === 'multiplication' ? '×' : '÷'}
+                        </div>
+
+                        {colHeaders.map((h) => (
+                        <div
+                            key={`th-${h}`}
+                            onMouseEnter={() => setMouseHoverCell(`${rowHeaders[0]}-${h}`)}
+                            onMouseLeave={() => setMouseHoverCell(null)}
+                            onClick={() => {
+                                if (showAllAnswers) setActiveColumn(h);
+                                else setMouseHoverCell(`${rowHeaders[0]}-${h}`);
+                            }}
+                            className={`flex items-center justify-center font-black ${cellTextSize} rounded-[10px] sm:rounded-2xl md:rounded-3xl transition-all cursor-pointer aspect-square relative z-20
+                                ${(activeC === h || activeColumn === h) ? 'bg-[#5D4037] text-white shadow-lg scale-105' : 'bg-white/80 text-[#5D4037] hover:bg-white border-2 border-white/50 shadow-sm'}`}
+                        >
+                            {h}
+                        </div>
+                        ))}
+
+                        {rowHeaders.map((r, rowIndex) => (
+                        <React.Fragment key={`row-${r}`}>
+                            <div
+                            onMouseEnter={() => setMouseHoverCell(`${r}-${colHeaders[0]}`)}
+                            className={`flex items-center justify-center font-black ${cellTextSize} rounded-[10px] sm:rounded-2xl md:rounded-3xl transition-all aspect-square sticky left-0 z-30
+                                ${activeR === r ? 'bg-[#5D4037] text-white shadow-lg' : 'bg-white/80 text-[#5D4037] border-2 border-white/50 shadow-sm'}`}
+                            >
+                            {r}
+                            </div>
+                            {colHeaders.map((c, colIndex) => {
+                            const cellKey = `${r}-${c}`;
+                            const data = grid[cellKey];
+                            const isAvailable = checkIsAvailable(r, c);
+                            const isTarget = activeR === r && activeC === c;
+                            const isInActiveCol = (activeC === c || activeColumn === c) && (isTarget ? true : rowIndex <= rIdx);
+                            const isInActiveRow = activeR === r && colIndex <= cIdx;
+
+                            return (
+                                <div
+                                key={cellKey}
+                                data-cell-pos={cellKey}
+                                onMouseEnter={() => !showAllAnswers && setMouseHoverCell(cellKey)}
+                                onMouseLeave={() => !showAllAnswers && setMouseHoverCell(null)}
+                                onClick={() => {
+                                    if (showAllAnswers) {
+                                        setActiveColumn(c);
+                                    } else if (isAvailable) {
+                                        setEditingCell(cellKey);
+                                    }
+                                }}
+                                className={`relative flex items-center justify-center rounded-xl md:rounded-2xl border-[1px] md:border-2 ${cellTextSize} font-black transition-all aspect-square
+                                        ${!isAvailable 
+                                            ? (mode === 'subtraction' || mode === 'division' 
+                                                ? 'bg-gray-300 border-gray-400 opacity-60 cursor-not-allowed shadow-inner text-transparent' 
+                                                : 'bg-white/30 border-white/40 opacity-50 cursor-not-allowed') 
+                                            : 'bg-white cursor-pointer border-white shadow-sm'}
+                                        ${data?.isCorrect === true ? 'text-green-600 bg-green-50/90 !border-green-300' : data?.isCorrect === false ? 'text-red-500 bg-red-50/90 !border-red-300' : 'text-[#5D4037]'}
+                                        ${isAvailable && showGuides && !showAllAnswers && (colIndex === cIdx && rowIndex <= rIdx) ? 'bg-orange-50/90 !border-orange-300 ring-2 ring-orange-200' : ''}
+                                        ${isAvailable && showGuides && !showAllAnswers && (rowIndex === rIdx && colIndex <= cIdx) ? 'bg-orange-50/90 !border-orange-300 ring-2 ring-orange-200' : ''}
+                                        ${isTarget && isAvailable ? 'ring-4 ring-orange-500 z-10 shadow-xl bg-white scale-110 !text-orange-600' : ''}
+                                        ${showAllAnswers && activeColumn === c ? 'bg-yellow-50/90 !border-yellow-400 ring-2 ring-yellow-200' : ''}
+                                `}
+                                >
+                                {showGuides && isAvailable && !showAllAnswers && colIndex === cIdx && rowIndex < rIdx && (
+                                    <div className="absolute inset-0 bg-orange-100/50 pointer-events-none rounded-2xl"></div>
+                                )}
+                                {showGuides && isAvailable && !showAllAnswers && rowIndex === rIdx && colIndex < cIdx && (
+                                    <div className="absolute inset-0 bg-orange-100/50 pointer-events-none rounded-2xl"></div>
+                                )}
+
+                                {isAvailable ? (data?.value || "") : (
+                                    !(mode === 'subtraction' || mode === 'division') && <div className="w-2 h-2 rounded-full bg-black/10"></div>
+                                )}
+                               
+                                <AnimatePresence>
+                                    {editingCell === cellKey && (
+                                    <motion.input
+                                        initial={{ scale: 0.8, opacity: 0 }}
+                                        animate={{ scale: 1, opacity: 1 }}
+                                        exit={{ scale: 0.8, opacity: 0 }}
+                                        autoFocus
+                                        type="number"
+                                        value={inputValue}
+                                        onChange={(e) => setInputValue(e.target.value)}
+                                        onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            checkValue(r, c, parseInt(inputValue));
+                                            setEditingCell(null);
+                                            setInputValue('');
+                                        }
+                                        }}
+                                        onBlur={() => setEditingCell(null)}
+                                        className="absolute inset-0 w-full h-full text-center rounded-xl md:rounded-2xl outline-none ring-4 ring-orange-500 z-50 text-lg md:text-2xl bg-white shadow-2xl text-[#5D4037]"
+                                    />
+                                    )}
+                                </AnimatePresence>
+                                </div>
+                            );
+                            })}
+                        </React.Fragment>
+                        ))}
+                    </>
+                )}
+
+                {/* --- Grid 100 Main Body --- */}
+                {mode === 'grid100' && Array.from({length: 10}).map((_, r) =>
+                    Array.from({length: 10}).map((_, cIndex) => {
+                        const c = cIndex + 1;
+                        const num = r * 10 + c;
+                        const cellKey = `${r}-${c}`;
+                        const isHidden = hiddenNumbers.includes(num);
+                        const data = grid[cellKey];
+                        const isPatternCell = isInPattern(r, c);
+
+                        return (
+                            <div
+                                key={cellKey}
+                                data-cell-pos={cellKey}
+                                onClick={() => isHidden && !showAllAnswers && setEditingCell(cellKey)}
+                                className={`relative flex items-center justify-center rounded-xl border-2 ${cellTextSize} font-black transition-all aspect-square cursor-pointer shadow-sm
+                                        ${isHidden ? 'bg-white border-white text-indigo-200' : 'bg-white/50 border-transparent text-[#5D4037]/60'}
+                                        ${data?.isCorrect === true ? 'text-green-600 bg-green-50/90 !border-green-300' : data?.isCorrect === false ? 'text-red-500 bg-red-50/90 !border-red-300' : ''}
+                                        ${isPatternCell && currentPattern?.type !== 'riddle' ? 'ring-4 ring-yellow-400 z-10 bg-yellow-50 text-yellow-800 border-yellow-200' : ''}
+                                        ${isPatternCell && currentPattern?.type === 'riddle' ? 'ring-4 ring-purple-400 z-10 bg-purple-50 text-purple-800 border-purple-200 scale-105' : ''}
+                                        ${showAllAnswers && isHidden ? 'bg-white !text-indigo-600 border-indigo-400' : ''}
+                                `}
+                            >
+                                {!isHidden || showAllAnswers ? num : (data?.value || "?")}
+
+                                <AnimatePresence>
+                                    {editingCell === cellKey && (
+                                    <motion.input
+                                        initial={{ scale: 0.8, opacity: 0 }}
+                                        animate={{ scale: 1, opacity: 1 }}
+                                        exit={{ scale: 0.8, opacity: 0 }}
+                                        autoFocus
+                                        type="number"
+                                        value={inputValue}
+                                        onChange={(e) => setInputValue(e.target.value)}
+                                        onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            checkValue(r, c, parseInt(inputValue));
+                                            setEditingCell(null);
+                                            setInputValue('');
+                                        }
+                                        }}
+                                        onBlur={() => setEditingCell(null)}
+                                        className="absolute inset-0 w-full h-full text-center rounded-xl outline-none ring-4 ring-indigo-500 z-50 text-lg md:text-2xl bg-white shadow-2xl text-[#5D4037]"
+                                    />
+                                    )}
+                                </AnimatePresence>
+                            </div>
+                        )
+                    })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-4 md:gap-6 w-full min-w-0">
+          <div className="bg-white/70 backdrop-blur-md p-4 md:p-6 rounded-[30px] md:rounded-[40px] shadow-xl border-4 border-white/60 flex justify-around items-center">
+            <div className="text-center">
+              <div className="text-green-500 font-black text-4xl mb-1 flex items-center justify-center gap-2">
+                <CheckCircle2 size={28}/> {correctCount}
+              </div>
+              <span className="text-[12px] font-bold text-gray-500 uppercase tracking-widest">성공</span>
+            </div>
+            <div className="w-px bg-black/10 h-12"></div>
+            <div className="text-center">
+              <div className="text-red-400 font-black text-4xl mb-1 flex items-center justify-center gap-2">
+                <XCircle size={28}/> {incorrectCount}
+              </div>
+              <span className="text-[12px] font-bold text-gray-500 uppercase tracking-widest">다시 도전</span>
+            </div>
+          </div>
+
+          <div className="bg-white/70 backdrop-blur-md p-4 md:p-6 rounded-[30px] md:rounded-[40px] shadow-2xl border-[6px] md:border-8 border-white/60 flex-1 flex flex-col min-h-[400px]">
+            <h3 className="text-center font-black text-[#5D4037] text-xl mb-4 flex items-center justify-center gap-3">
+              <Star size={24} className="text-yellow-500 fill-yellow-400 animate-spin-slow" />
+              숫자 보관함
+            </h3>
+           
+            {mode === 'multiplication' || mode === 'grid100' ? (
+              <div className="flex flex-col gap-4 flex-1 overflow-hidden">
+                <div className="flex flex-col gap-2 h-1/2">
+                  <span className="text-[12px] text-center font-black text-gray-500 uppercase tracking-widest bg-white/50 py-1 rounded-full w-max mx-auto px-4">십의 자리</span>
+                  <div className="grid grid-cols-5 gap-2 overflow-y-auto pr-1 custom-scrollbar content-start p-1">
+                    {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90].map(v => (
+                      <motion.div
+                        key={`tens-${v}`}
+                        drag dragSnapToOrigin
+                        onDragEnd={(e, i) => handleDragEnd(e, i, { val: v, type: 'tens' })}
+                        whileHover={{ scale: 1.1, rotate: 5 }}
+                        whileTap={{ scale: 0.95, cursor: 'grabbing' }}
+                        className="aspect-square bg-[#5D4037] text-white rounded-2xl flex items-center justify-center font-black text-lg cursor-grab shadow-md border-b-4 border-black/20"
+                      >
+                        {v}
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2 h-1/2">
+                  <span className="text-[12px] text-center font-black text-gray-500 uppercase tracking-widest bg-white/50 py-1 rounded-full w-max mx-auto px-4">일의 자리</span>
+                  <div className="grid grid-cols-5 gap-2 overflow-y-auto pr-1 custom-scrollbar content-start p-1">
+                    {/* 일의 자리 0 카드 복구 (0을 드래그하면 일의 자리가 0으로 리셋됨) */}
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(v => (
+                      <motion.div
+                        key={`units-${v}`}
+                        drag dragSnapToOrigin
+                        onDragEnd={(e, i) => handleDragEnd(e, i, { val: v, type: 'units' })}
+                        whileHover={{ scale: 1.1, rotate: -5 }}
+                        whileTap={{ scale: 0.95, cursor: 'grabbing' }}
+                        className="aspect-square bg-white border-2 border-[#5D4037]/20 text-[#5D4037] rounded-2xl flex items-center justify-center font-black text-lg cursor-grab shadow-sm"
+                      >
+                        {v}
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-5 gap-3 overflow-y-auto pr-1 content-start flex-1 custom-scrollbar p-1">
+                {poolCards.map((v, i) => (
+                  <motion.div
+                    key={`p-${v}-${i}`}
+                    drag dragSnapToOrigin
+                    onDragEnd={(e, i) => handleDragEnd(e, i, { val: v, type: 'normal' })}
+                    whileHover={{ scale: 1.15, rotate: 5 }}
+                    whileTap={{ scale: 0.9, cursor: 'grabbing' }}
+                    className="aspect-square bg-orange-50 border-2 border-orange-200 rounded-2xl flex items-center justify-center font-black text-xl text-orange-600 cursor-grab shadow-md"
+                  >
+                    {v}
+                  </motion.div>
+                ))}
+              </div>
+            )}
+            
+            <p className="text-center text-[13px] text-[#5D4037]/60 mt-4 font-bold tracking-tight">
+              숫자를 표의 빈칸이나 문제의 빈칸으로 드래그하세요!
+            </p>
+            
+            {mode === 'grid100' && gridSubMode === 'pattern' && (
+                <div className="mt-4 border-t-2 border-white/60 pt-4 flex flex-col gap-2">
+                    <button
+                        onClick={generateRandomPattern}
+                        className="w-full py-4 bg-indigo-500 text-white rounded-2xl font-black shadow-lg hover:bg-indigo-600 transition-all flex items-center justify-center gap-2 text-lg"
+                    >
+                        <Lightbulb size={20}/> 문제 새로 고르기
+                    </button>
+                </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 md:gap-3">
+            <button
+              onClick={resetGrid}
+              className="col-span-2 py-3 md:py-4 bg-white/80 backdrop-blur-md border-4 border-orange-200 text-[#5D4037] rounded-[20px] md:rounded-[24px] font-black text-base md:text-lg flex items-center justify-center gap-2 hover:bg-orange-50 transition-all shadow-md"
+            >
+              <RefreshCcw size={20}/> 처음부터 다시하기
+            </button>
+            <button
+              onClick={handleShowAnswers}
+              className={`py-3 md:py-4 rounded-[20px] md:rounded-[24px] font-black text-sm md:text-base shadow-md transition-all flex items-center justify-center gap-1 md:gap-2 ${showAllAnswers ? 'bg-emerald-500 text-white border-2 border-emerald-400' : 'bg-white/80 backdrop-blur-md text-emerald-600 border-2 border-emerald-200'}`}
+            >
+              <Eye size={18}/> {showAllAnswers ? '문제 풀기' : '정답 보기'}
+            </button>
+            <button
+              onClick={() => setShowGuides(!showGuides)}
+              className={`py-3 md:py-4 rounded-[20px] md:rounded-[24px] font-black text-sm md:text-base shadow-md transition-all ${showGuides ? 'bg-amber-400 text-white border-2 border-amber-300' : 'bg-white/80 backdrop-blur-md text-amber-600 border-2 border-amber-200'}`}
+            >
+              가이드 {showGuides ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={toggleShuffle}
+              className={`col-span-2 py-4 md:py-5 rounded-[20px] md:rounded-[24px] font-black text-lg md:text-xl shadow-xl transition-all border-4 ${isShuffled ? 'bg-sky-400 text-white border-sky-300' : 'bg-white/80 backdrop-blur-md text-sky-600 border-sky-200 hover:bg-sky-50'}`}
+            >
+              {mode === 'division' || mode === 'grid100' ? '🎲 숫자 새로 배치하기' : `🎲 숫자 섞기 (${isShuffled ? '해제' : '랜덤'})`}
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <footer className="mt-12 mb-6 flex flex-col items-center gap-1">
+        <div className="text-[#8D6E63] text-sm md:text-base font-black tracking-wide">
+            임근광(2026). 연구자 제작 자료.
+        </div>
+        <div className="text-[#5D4037]/40 text-[11px] font-bold uppercase tracking-widest mt-1">
+            Math Conqueror Educational Tool • v5.1
+        </div>
+      </footer>
+
+      <style dangerouslySetInnerHTML={{ __html: `
+        @import url('https://fonts.googleapis.com/css2?family=Jua&display=swap');
+        
+        * {
+            font-family: 'Jua', sans-serif !important;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar { height: 10px; width: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.8); border-radius: 20px; border: 2px solid transparent; background-clip: padding-box; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,1); }
+        
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
+        }
+        @keyframes spin-slow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin-slow {
+            animation: spin-slow 8s linear infinite;
+        }
+      `}} />
+    </div>
+  );
+}
+
